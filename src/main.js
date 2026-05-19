@@ -149,6 +149,7 @@ const EFFECT_POOL_LIMIT = 96;
 const PETAL_POOL_PREWARM = 260;
 const PETAL_POOL_LIMIT = 260;
 const MAX_ACTIVE_PETALS = 260;
+const IMPACT_SPRITE_LIMIT = 52;
 let stateReady = false;
 
 function prewarmPool(pool, count, factory) {
@@ -408,6 +409,7 @@ const state = {
   enemyHit: 0,
   lastEnemyCueIndex: -1,
   petals: [],
+  impactSprites: [],
   judgeText: JUDGEMENT_LINE_TEXT,
   inputHint: JUDGEMENT_LINE_HINT,
   effects: [],
@@ -621,6 +623,7 @@ function trimActivePetals() {
 function clearTransientVisuals() {
   releaseActivePetals();
   releaseActiveEffects();
+  state.impactSprites.length = 0;
 }
 
 function requestRender() {
@@ -2312,6 +2315,7 @@ function triggerHeroCombatAction(rank, noteType, damage = 0) {
     noteType,
   };
   state.enemyHit = Math.max(state.enemyHit, heavy ? 520 : 360);
+  spawnImpactSprites(rank, noteType, heavy, damage);
 }
 
 function triggerEnemyAttack(pressure = false) {
@@ -2454,6 +2458,37 @@ function resolveNote(index, rank, offsetMs = 0, detail = "", mashJudge = null) {
 
 function addEffect(text, x, y, color, life = 760) {
   state.effects.push(acquireEffect(text, x, y, color, life));
+}
+
+function spawnImpactSprites(rank, noteType, heavy, damage = 0) {
+  const comboTier = state.combo >= 10 ? 2 : state.combo >= 5 ? 1 : 0;
+  const baseCount = noteType === "mash" ? 16 : heavy ? 12 : 7;
+  const count = state.reducedMotion ? Math.max(3, Math.ceil(baseCount * 0.35)) : baseCount + comboTier * 4;
+  const originX = 596 + Math.min(46, Math.max(0, damage) * 1.8);
+  const originY = 216;
+  for (let i = 0; i < count; i += 1) {
+    const angle = -Math.PI * 0.92 + (i / Math.max(1, count - 1)) * Math.PI * 0.88 + (Math.random() - 0.5) * 0.36;
+    const speed = state.reducedMotion ? 0 : (heavy ? 3.8 : 2.6) + Math.random() * (noteType === "mash" ? 3.4 : 2.2);
+    state.impactSprites.push({
+      x: originX + Math.random() * 28,
+      y: originY - 58 + Math.random() * 82,
+      vx: Math.cos(angle) * speed + 1.8,
+      vy: Math.sin(angle) * speed,
+      life: heavy ? 520 : 390,
+      maxLife: heavy ? 520 : 390,
+      size: 6 + Math.random() * (heavy ? 13 : 9) + comboTier * 2,
+      frame: 0,
+      seed: Math.floor(Math.random() * 10000),
+      kind: noteType === "mash" ? "mash" : rank === "perfect" ? "perfect" : heavy ? "heavy" : "tap",
+      comboTier,
+    });
+  }
+  trimImpactSprites();
+}
+
+function trimImpactSprites() {
+  const overflow = state.impactSprites.length - IMPACT_SPRITE_LIMIT;
+  if (overflow > 0) state.impactSprites.splice(0, overflow);
 }
 
 function triggerSpecialMove(damage) {
@@ -2653,10 +2688,31 @@ function updatePetals(dt) {
   state.petals.length = write;
 }
 
+function updateImpactSprites(dt) {
+  let write = 0;
+  const motionScale = dt / 16.67;
+  for (const sprite of state.impactSprites) {
+    if (!state.reducedMotion) {
+      sprite.x += sprite.vx * motionScale;
+      sprite.y += sprite.vy * motionScale;
+      sprite.vx *= Math.pow(0.95, motionScale);
+      sprite.vy += 0.11 * motionScale;
+      sprite.frame += dt / 72;
+    }
+    sprite.life -= dt;
+    if (sprite.life > 0) {
+      state.impactSprites[write] = sprite;
+      write += 1;
+    }
+  }
+  state.impactSprites.length = write;
+}
+
 function hasActiveVisualMotion() {
   return Boolean(
     state.effects.length ||
       state.petals.length ||
+      state.impactSprites.length ||
       state.specialCutin ||
       state.mashFeedback ||
       state.focusEffect ||
@@ -2717,6 +2773,7 @@ function update(now) {
   }
   state.enemyHit = Math.max(0, state.enemyHit - dt);
   updatePetals(dt);
+  updateImpactSprites(dt);
   state.shake = Math.max(0, state.shake - dt * 0.06);
   const interval = renderIntervalForPhase();
   const dynamicPhase = state.phase === "battle" || state.phase === "intro" || state.phase === "endingVideo" || hasActiveVisualMotion();
