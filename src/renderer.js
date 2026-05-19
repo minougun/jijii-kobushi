@@ -1890,52 +1890,6 @@ export function createRenderer(canvas, ctx, state) {
     ctx.restore();
   }
 
-  function drawImpactSprites() {
-    if (!state.impactSprites?.length) return;
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    ctx.lineJoin = "miter";
-    for (const sprite of state.impactSprites) {
-      const progress = 1 - sprite.life / sprite.maxLife;
-      const alpha = Math.max(0, Math.min(1, sprite.life / sprite.maxLife));
-      const frame = state.reducedMotion ? Math.min(3, Math.floor(progress * 4)) : Math.floor(sprite.frame) % 5;
-      const size = Math.max(4, sprite.size * (1 + frame * 0.1 + sprite.comboTier * 0.08));
-      const seedAngle = ((sprite.seed % 360) * Math.PI) / 180;
-      const wobble = state.reducedMotion ? 0 : Math.sin(state.elapsed / 80 + seedAngle) * 2;
-      const core =
-        sprite.kind === "mash"
-          ? "#ef5b4f"
-          : sprite.kind === "perfect"
-            ? "#f6d95f"
-            : sprite.kind === "heavy"
-              ? "#ff8f70"
-              : "#fff7d2";
-      const glow = sprite.kind === "mash" ? "#fff0a6" : sprite.comboTier > 0 ? "#fff4b8" : "#ffffff";
-      ctx.save();
-      ctx.globalAlpha = Math.min(0.94, alpha * 1.25);
-      ctx.translate(Math.round(sprite.x), Math.round(sprite.y + wobble));
-      ctx.rotate(seedAngle + frame * 0.32);
-      ctx.fillStyle = "#171717";
-      ctx.fillRect(-size * 0.75 + 2, -size * 0.2 + 2, size * 1.5, size * 0.4);
-      ctx.fillStyle = core;
-      ctx.fillRect(-size * 0.75, -size * 0.2, size * 1.5, size * 0.4);
-      ctx.fillStyle = glow;
-      ctx.fillRect(-size * 0.18, -size * 0.72, size * 0.36, size * 1.44);
-      if (frame >= 2) {
-        ctx.fillStyle = sprite.kind === "mash" ? "#ffefe0" : "#f6d95f";
-        ctx.fillRect(size * 0.42, -size * 0.5, size * 0.45, size * 0.28);
-        ctx.fillRect(-size * 0.9, size * 0.28, size * 0.38, size * 0.24);
-      }
-      if (sprite.comboTier > 0) {
-        ctx.strokeStyle = sprite.comboTier > 1 ? "#f6d95f" : "#fff7d2";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(-size, -size, size * 2, size * 2);
-      }
-      ctx.restore();
-    }
-    ctx.restore();
-  }
-
   function motionPulse(motion) {
     if (!motion) return 0;
     if (state.reducedMotion) return 0.65;
@@ -2909,7 +2863,6 @@ export function createRenderer(canvas, ctx, state) {
       accent: revealedFinalBoss ? "#7a3f2c" : stage.enemy.accent ?? "#7fb0d6",
     }, -1, -walk, false, state.enemyHit, revealedFinalBoss ? "hasegawaReveal" : stage.enemy.kind, portraitScale);
     drawCombatMotion(heroX, heroY, enemyX, enemyY);
-    drawImpactSprites();
     drawHitBurst(enemyX, enemyY);
 
     drawPetals();
