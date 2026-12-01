@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "gameId": "jii-kobushi",
   "exportId": "web-runtime-state-traces",
-  "sourceGitCommit": "02c756e8069d43642565a2d558dddabb38422a61",
+  "sourceGitCommit": "182c0fc73ad9c4899fae3ba0bd75d5020f633886",
   "sourceFiles": [
     "src/main.js",
     "src/rhythm.js",
