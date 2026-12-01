@@ -470,7 +470,12 @@ try {
     await openBattle(page, local.url, stageIndex, stageIndex === 1 ? 2 : 1);
     const snapshots = [];
     for (let i = 0; i < 5; i += 1) {
-      snapshots.push(await page.evaluate(() => window.__JII_KOBUSHI_DIAGNOSTICS__.snapshot()));
+      // 時計が止まって落ちたとき、画面が隠れて自動の一時停止に入ったのか、音の時計が止まったのかを見分けるために一緒に記録する
+      snapshots.push(await page.evaluate(() => ({
+        ...window.__JII_KOBUSHI_DIAGNOSTICS__.snapshot(),
+        visibility: document.visibilityState,
+        pauseMenuShown: !document.getElementById("pauseMenu")?.hidden,
+      })));
       await page.waitForTimeout(180);
     }
 
@@ -487,7 +492,10 @@ try {
       assert(snapshot.noteCount > 0, "active chart is empty");
     }
     for (let i = 1; i < snapshots.length; i += 1) {
-      assert(snapshots[i].currentMs > snapshots[i - 1].currentMs, "battle clock is not monotonic");
+      const pick = (s) => ({ currentMs: s.currentMs, expectedCurrentMs: s.expectedCurrentMs, visibility: s.visibility,
+        pauseMenuShown: s.pauseMenuShown, mediaMs: s.bgmSync?.chartMediaPositionMs });
+      assert(snapshots[i].currentMs > snapshots[i - 1].currentMs,
+        `battle clock is not monotonic (stage ${stageIndex}, sample ${i}): ${JSON.stringify(pick(snapshots[i - 1]))} -> ${JSON.stringify(pick(snapshots[i]))}`);
       assert(snapshots[i].bgmSync.chartMediaPositionMs > snapshots[i - 1].bgmSync.chartMediaPositionMs, "BGM media position is not monotonic");
     }
     assert(pageErrors.length === 0, `page errors:\n${pageErrors.join("\n")}`);
