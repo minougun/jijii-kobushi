@@ -39,7 +39,7 @@ const REQUIRED_RENDERER_DOM_SYNC_TOKENS = [
   "dom.enemyNameLabel",
 ];
 const REQUIRED_MAIN_UI_TOKENS = ['if (state.stageIndex === 0) return "語り";'];
-const REQUIRED_AUDIO_CLOCK_TOKENS = ['ctx && ctx.state === "running" ? ctx.currentTime : performance.now() / 1000'];
+const REQUIRED_AUDIO_CLOCK_TOKENS = ["usesAudioClock() ? ctx.currentTime : performance.now() / 1000"];
 const FORBIDDEN_AUDIO_NOTE_CUE_TOKENS = ["t - pickup", "countTick(t -"];
 const CUE_TIME_EPSILON_SECONDS = 0.000001;
 

@@ -1,18 +1,35 @@
+// Every track is brought to the same loudness; stage `bgm.gain` then adds only the intended per-stage lift.
+const BGM_TARGET_LUFS = -14;
+
+// `lufs` is each file's integrated loudness, measured 2026-12-01 with
+// `ffmpeg -i <file> -af ebur128 -f null -`. scripts/check-audio-levels.mjs re-measures the files against these values.
+function loudnessMatchedTrack(src, lufs) {
+  return { src, lufs, volume: 10 ** ((BGM_TARGET_LUFS - lufs) / 20) };
+}
+
 export const BGM_TRACKS = {
-  koiwazurai: { src: "./assets/audio/koiwazurai.mp3", volume: 0.78 },
-  oboro: { src: "./assets/audio/oboro.mp3", volume: 0.78 },
-  hanagoyomi: { src: "./assets/audio/hanagoyomi2.mp3", volume: 0.76 },
-  harvestFestival: { src: "./assets/audio/harvest-festival.mp3", volume: 0.78 },
-  taishoroman: { src: "./assets/audio/taishoroman-battle.mp3", volume: 0.8 },
-  shizima: { src: "./assets/audio/shizima4.mp3", volume: 0.78 },
-  retroromanBattle: { src: "./assets/audio/retroroman-battle3.mp3", volume: 0.8 },
-  retroromanCity: { src: "./assets/audio/retroroman-city.mp3", volume: 0.78 },
-  amenoshita: { src: "./assets/audio/amenoshita3.mp3", volume: 0.76 },
-  epicbattle: { src: "./assets/audio/epicbattle-j.mp3", volume: 0.78 },
+  koiwazurai: loudnessMatchedTrack("./assets/audio/koiwazurai.mp3", -8.8),
+  oboro: loudnessMatchedTrack("./assets/audio/oboro.mp3", -8.4),
+  hanagoyomi: loudnessMatchedTrack("./assets/audio/hanagoyomi2.mp3", -12.3),
+  harvestFestival: loudnessMatchedTrack("./assets/audio/harvest-festival.mp3", -9.7),
+  taishoroman: loudnessMatchedTrack("./assets/audio/taishoroman-battle.mp3", -7.9),
+  shizima: loudnessMatchedTrack("./assets/audio/shizima4.mp3", -9.7),
+  retroromanBattle: loudnessMatchedTrack("./assets/audio/retroroman-battle3.mp3", -10),
+  retroromanCity: loudnessMatchedTrack("./assets/audio/retroroman-city.mp3", -8.3),
+  amenoshita: loudnessMatchedTrack("./assets/audio/amenoshita3.mp3", -8.1),
+  epicbattle: loudnessMatchedTrack("./assets/audio/epicbattle-j.mp3", -8.6),
 };
+
+// Volume sliders run 0-100; squaring the position gives a roughly even loudness step per notch.
+export function volumeGain(sliderValue) {
+  const position = Math.min(100, Math.max(0, Number(sliderValue) || 0)) / 100;
+  return position * position;
+}
 
 const DEFAULT_BGM_ID = "koiwazurai";
 const MAX_BGM_CORRECTION_MS = 500;
+const MASTER_GAIN = 0.55;
+const BGM_STOP_PADDING_SECONDS = 0.9;
 const CUE_LOOKAHEAD_SECONDS = 3.6;
 const CUE_SCHEDULE_INTERVAL_MS = 550;
 
@@ -80,7 +97,8 @@ export function createAudioEngine() {
     bgmBufferKept: null,
     bgmTrackId: DEFAULT_BGM_ID,
     bgmTrackGain: null,
-    bgmTimers: [],
+    bgmVolume: 1,
+    cueVolume: 1,
     cueScheduleTimer: null,
     cueScheduleToken: 0,
     bgmSync: null,
@@ -94,10 +112,10 @@ export function createAudioEngine() {
     if (!engine.ctx) {
       engine.ctx = new AudioContextClass();
       engine.master = engine.ctx.createGain();
-      engine.master.gain.value = engine.enabled ? 0.55 : 0.0001;
+      engine.master.gain.value = engine.enabled ? MASTER_GAIN : 0;
       engine.master.connect(engine.ctx.destination);
       engine.bgmGain = engine.ctx.createGain();
-      engine.bgmGain.gain.value = 0.62;
+      engine.bgmGain.gain.value = engine.bgmVolume;
       engine.bgmGain.connect(engine.master);
       const initialTrack = BGM_TRACKS[DEFAULT_BGM_ID];
       engine.bgmTrackGain = engine.ctx.createGain();
@@ -112,7 +130,7 @@ export function createAudioEngine() {
     }
     if (!engine.cueGain) {
       engine.cueGain = engine.ctx.createGain();
-      engine.cueGain.gain.value = 1;
+      engine.cueGain.gain.value = engine.cueVolume;
       engine.cueGain.connect(engine.master);
     }
     return engine.ctx;
@@ -130,10 +148,18 @@ export function createAudioEngine() {
   async function suspend() {
     const ctx = ensure();
     if (!ctx) return false;
-    if (ctx.state === "running") {
+    // Also from "interrupted": otherwise the platform restarts the context under the pause menu.
+    if (ctx.state !== "suspended" && ctx.state !== "closed") {
       await ctx.suspend().catch(() => {});
     }
     return ctx.state === "suspended";
+  }
+
+  // currentTime only advances while the context runs, so once it has run it stays the battle clock,
+  // frozen while suspended or interrupted. Only a context that never started falls back to wall time.
+  function usesAudioClock() {
+    const ctx = engine.ctx;
+    return Boolean(ctx) && (ctx.state === "running" || ctx.currentTime > 0);
   }
 
   async function unlock() {
@@ -148,12 +174,19 @@ export function createAudioEngine() {
     return true;
   }
 
+  // Mute only closes the master bus; BGM and cue scheduling keep running so unmuting resumes them in time.
   function setEnabled(enabled) {
     engine.enabled = enabled;
     if (engine.master) {
-      engine.master.gain.setTargetAtTime(enabled ? 0.55 : 0.0001, engine.ctx.currentTime, 0.02);
+      engine.master.gain.setTargetAtTime(enabled ? MASTER_GAIN : 0, engine.ctx.currentTime, 0.02);
     }
-    if (!enabled) stopBgm();
+  }
+
+  function setVolumes({ bgm, cue }) {
+    engine.bgmVolume = volumeGain(bgm);
+    engine.cueVolume = volumeGain(cue);
+    if (engine.bgmGain) engine.bgmGain.gain.setTargetAtTime(engine.bgmVolume, engine.ctx.currentTime, 0.02);
+    if (engine.cueGain) engine.cueGain.gain.setTargetAtTime(engine.cueVolume, engine.ctx.currentTime, 0.02);
   }
 
   function stopScheduledCues() {
@@ -172,8 +205,6 @@ export function createAudioEngine() {
   }
 
   function stopBgm({ stopCues = false } = {}) {
-    for (const timer of engine.bgmTimers) window.clearTimeout(timer);
-    engine.bgmTimers = [];
     engine.bgmStartToken += 1;
     engine.bgmSync = null;
     if (stopCues) stopScheduledCues();
@@ -285,19 +316,17 @@ export function createAudioEngine() {
 
   async function startBgmAt(startAt, durationMs, profile = {}) {
     const ctx = ensure();
-    if (!ctx || !engine.enabled) return false;
+    if (!ctx) return false;
     stopBgm();
     if (durationMs < 60000) return false;
     const token = engine.bgmStartToken + 1;
     engine.bgmStartToken = token;
     const { id: selectedId, track } = trackFor(profile);
     const mediaStartSeconds = profile.startSeconds ?? 0;
+    const stageGain = profile.gain ?? 1;
     resetBgmSync(startAt, mediaStartSeconds, selectedId);
-    if (engine.bgmGain) {
-      engine.bgmGain.gain.setTargetAtTime(profile.gain ?? 0.62, ctx.currentTime, 0.02);
-    }
     applyBgmTone(profile);
-    if (engine.bgmTrackGain) engine.bgmTrackGain.gain.setTargetAtTime(track.volume, ctx.currentTime, 0.02);
+    if (engine.bgmTrackGain) engine.bgmTrackGain.gain.setTargetAtTime(track.volume * stageGain, ctx.currentTime, 0.02);
     let activeTrackId = selectedId;
     let activeTrack = track;
     let buffer = await loadBgmBuffer(selectedId).catch((error) => {
@@ -313,18 +342,17 @@ export function createAudioEngine() {
       });
       resetBgmSync(startAt, mediaStartSeconds, activeTrackId);
     }
-    if (!buffer || token !== engine.bgmStartToken || !engine.enabled) {
+    if (!buffer || token !== engine.bgmStartToken) {
       if (engine.bgmSync?.trackId === activeTrackId) engine.bgmSync.playing = false;
       return false;
     }
-    await resume();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value = 1;
     source.connect(engine.bgmToneFilter ?? engine.bgmTrackGain);
     const actualStartAt = Math.max(startAt, ctx.currentTime + 0.035);
     const playable = Math.max(0.1, buffer.duration - mediaStartSeconds);
-    const requested = durationMs / 1000 + 0.9;
+    const requested = durationMs / 1000 + BGM_STOP_PADDING_SECONDS;
     if (playable < requested) {
       source.loop = true;
       source.loopStart = mediaStartSeconds;
@@ -332,7 +360,7 @@ export function createAudioEngine() {
     }
     engine.bgmSource = source;
     engine.bgmTrackId = activeTrackId;
-    if (engine.bgmTrackGain) engine.bgmTrackGain.gain.setTargetAtTime(activeTrack.volume, ctx.currentTime, 0.02);
+    if (engine.bgmTrackGain) engine.bgmTrackGain.gain.setTargetAtTime(activeTrack.volume * stageGain, ctx.currentTime, 0.02);
     if (engine.bgmSync) {
       engine.bgmSync.startAt = actualStartAt;
       engine.bgmSync.playRequestedAt = ctx.currentTime;
@@ -345,6 +373,8 @@ export function createAudioEngine() {
     };
     try {
       source.start(actualStartAt, mediaStartSeconds);
+      // Stop on the audio timeline so time spent paused (AudioContext suspended) does not cut the track short.
+      source.stop(actualStartAt + requested);
     } catch (error) {
       engine.lastBgmError = `${activeTrackId}: ${error?.message ?? error}`;
       source.disconnect();
@@ -352,8 +382,6 @@ export function createAudioEngine() {
       if (engine.bgmSync?.trackId === activeTrackId) engine.bgmSync.playing = false;
       return false;
     }
-    const stopTimer = window.setTimeout(() => stopBgm(), Math.max(0, (actualStartAt - ctx.currentTime) * 1000) + durationMs + 900);
-    engine.bgmTimers = [stopTimer];
     lockScheduledBgmCorrection();
     engine.lastBgmError = "";
     return true;
@@ -546,7 +574,7 @@ export function createAudioEngine() {
 
   function kobushiVoice(kind = "special") {
     const ctx = ensure();
-    if (!ctx || !engine.enabled || !engine.cueGain) return;
+    if (!ctx || !engine.cueGain) return;
     const presets = {
       mash: { base: 146.83, end: 174.61, duration: 0.34, gain: 0.035, formants: [560, 960, 2140] },
       special: { base: 130.81, end: 185, duration: 0.66, gain: 0.049, formants: [620, 1080, 2320] },
@@ -707,7 +735,7 @@ export function createAudioEngine() {
       nextRemixBeat: 0,
     };
     const scheduleWindow = () => {
-      if (token !== engine.cueScheduleToken || !engine.enabled) return;
+      if (token !== engine.cueScheduleToken) return;
       const now = ctx.currentTime;
       const horizon = now + CUE_LOOKAHEAD_SECONDS;
       if (!cueState.countInScheduled) {
@@ -771,6 +799,7 @@ export function createAudioEngine() {
     prepareBgm,
     releaseBgmExcept,
     setEnabled,
+    setVolumes,
     scheduleChart,
     cheer,
     comboCue,
@@ -809,9 +838,10 @@ export function createAudioEngine() {
             : Math.round((sync.playResolvedAt - sync.playRequestedAt) * 1000),
       };
     },
+    usesAudioClock,
     now() {
       const ctx = ensure();
-      return ctx && ctx.state === "running" ? ctx.currentTime : performance.now() / 1000;
+      return usesAudioClock() ? ctx.currentTime : performance.now() / 1000;
     },
   };
 }

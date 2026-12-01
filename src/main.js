@@ -1,5 +1,5 @@
-import { createAudioEngine } from "./audio.js?v=20260514-refactor1";
-import { createRenderer } from "./renderer.js?v=20260514-cuetimeline1";
+import { createAudioEngine } from "./audio.js?v=20261201-audiofix1";
+import { createRenderer } from "./renderer.js?v=20261201-audiofix1";
 import {
   DIFFICULTIES,
   STAGES,
@@ -13,14 +13,14 @@ import {
   loopPlayerDamageMultiplier,
   normalizeLoop,
   nextNoteLabel,
-} from "./stages.js?v=20260514-rhythmalign1";
+} from "./stages.js?v=20261201-audiofix1";
 import {
   localizedDifficulty,
   localizedLoopLabel,
   localizedStageTitle,
   normalizeLang,
   t,
-} from "./i18n.js?v=20260509-reviewfix1";
+} from "./i18n.js?v=20261201-audiofix1";
 import {
   ENDING_BONUS_FALLBACK_DURATION_MS,
   createEndingBonusChart,
@@ -107,6 +107,12 @@ const dom = {
   pauseLoadFirstButton: document.querySelector("#pauseLoadFirstButton"),
   pauseLoadLoopPlusButton: document.querySelector("#pauseLoadLoopPlusButton"),
   muteButton: document.querySelector("#muteButton"),
+  bgmVolumeText: document.querySelector("#bgmVolumeText"),
+  bgmVolumeRange: document.querySelector("#bgmVolumeRange"),
+  bgmVolumeLabel: document.querySelector("#bgmVolumeLabel"),
+  cueVolumeText: document.querySelector("#cueVolumeText"),
+  cueVolumeRange: document.querySelector("#cueVolumeRange"),
+  cueVolumeLabel: document.querySelector("#cueVolumeLabel"),
   offsetRange: document.querySelector("#offsetRange"),
   offsetLabel: document.querySelector("#offsetLabel"),
   motionButton: document.querySelector("#motionButton"),
@@ -347,6 +353,10 @@ function setFocusTrap(element, active) {
   if (previous && document.contains(previous)) previous.focus?.();
 }
 
+function savedVolume(value) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value))) : 100;
+}
+
 function loadRunLoops(savedData) {
   const fallback = normalizeLoop(savedData?.runLoop);
   return Object.fromEntries(
@@ -413,6 +423,8 @@ const state = {
   effects: [],
   shake: 0,
   audioEnabled: saved?.settings?.audioEnabled ?? true,
+  bgmVolume: savedVolume(saved?.settings?.bgmVolume),
+  cueVolume: savedVolume(saved?.settings?.cueVolume),
   inputOffsetMs: saved?.settings?.inputOffsetMs ?? 0,
   reducedMotionOverride: saved?.settings?.reducedMotionOverride ?? "auto",
   difficulty: DIFFICULTIES[saved?.settings?.difficulty] ? saved.settings.difficulty : DEFAULT_DIFFICULTY,
@@ -761,6 +773,8 @@ function save() {
     bestScores: state.bestScores,
     settings: {
       audioEnabled: state.audioEnabled,
+      bgmVolume: state.bgmVolume,
+      cueVolume: state.cueVolume,
       inputOffsetMs: state.inputOffsetMs,
       reducedMotionOverride: state.reducedMotionOverride,
       difficulty: state.difficulty,
@@ -1220,9 +1234,7 @@ async function retryCurrentStage() {
   state.overlaySpeaker = "";
   preloadStageVisuals(state.stageIndex);
   preloadStageAudio(state.stageIndex);
-  if (state.audioEnabled) {
-    await audio.prepareBgm(state.stage.bgm);
-  }
+  await audio.prepareBgm(state.stage.bgm);
   await beginBattle();
 }
 
@@ -1243,13 +1255,21 @@ async function pauseGame() {
 
 async function resumeGame() {
   if (!state.paused) return;
+  // Notes are judged on the AudioContext clock, so stay paused until it is running again.
+  const running = await audio.resume();
+  if (!state.paused) return;
+  if (document.hidden) {
+    await audio.suspend();
+    return;
+  }
+  if (!running && audio.usesAudioClock()) return;
   const now = performance.now();
   const pausedFor = Math.max(0, now - state.pausedAt);
   state.phaseStartedAt += pausedFor;
+  if (!audio.usesAudioClock()) state.battleStartAt += pausedFor / 1000;
   state.elapsed = now;
   state.paused = false;
   state.pausedAt = 0;
-  await audio.resume();
   syncPauseUi();
   requestRender();
 }
@@ -1404,21 +1424,16 @@ function isStageClearedKey(stageId) {
   if (state.clearedStages.includes(scoreKey(stageId))) return true;
   return normalizeLoop(state.runLoop) === 1 && state.clearedStages.includes(legacyScoreKey(stageId));
 }
+// The AudioContext is the battle clock even when muted, so it runs regardless of the mute setting
+// but never while the game is paused.
 async function ensureAudioReady() {
-  if (!state.audioEnabled) {
-    audio.setEnabled(false);
-    return false;
-  }
-  const ready = await audio.unlock();
-  audio.setEnabled(true);
-  return ready;
+  if (state.paused) return false;
+  return audio.unlock();
 }
 
 async function resumeAudioForInput() {
-  if (!state.audioEnabled) return false;
-  const ready = await audio.resume();
-  audio.setEnabled(true);
-  return ready;
+  if (state.paused) return false;
+  return audio.resume();
 }
 
 function beginIntro() {
@@ -1440,7 +1455,6 @@ function currentIntroLines() {
 }
 
 function preloadStageAudio(stageIndex = state.stageIndex) {
-  if (!state.audioEnabled) return;
   const stage = getStage(stageIndex);
   const nextStage = getStage(stageIndex + 1);
   audio.releaseBgmExcept([stage?.bgm?.track, nextStage?.bgm?.track]);
@@ -1589,13 +1603,10 @@ async function beginBattle() {
 async function startBattleClock(chart, bpm, durationMs, bgmProfile = {}, session = battleSession) {
   state.battleClockReady = false;
   state.battleStartAt = audio.now() + COUNT_IN_LEAD_SECONDS;
-  if (state.audioEnabled) {
-    await audio.resume();
-    audio.setEnabled(true);
-  }
+  await audio.resume();
   if (session !== battleSession || state.phase !== "battle") return false;
   state.battleStartAt = audio.now() + COUNT_IN_LEAD_SECONDS;
-  if (bgmProfile?.track && state.audioEnabled) {
+  if (bgmProfile?.track) {
     state.judgeText = "BGM準備中";
     state.inputHint = "構えて待つ";
     await audio.prepareBgm(bgmProfile);
@@ -2750,7 +2761,14 @@ function syncSettings() {
   document.documentElement.dataset.uiLang = lang;
   document.documentElement.dataset.phase = state.phase;
   audio.setEnabled(state.audioEnabled);
+  audio.setVolumes({ bgm: state.bgmVolume, cue: state.cueVolume });
   dom.muteButton.textContent = state.audioEnabled ? t(lang, "settings.muteOn") : t(lang, "settings.muteOff");
+  dom.bgmVolumeText.textContent = t(lang, "settings.bgmVolume");
+  dom.bgmVolumeRange.value = String(state.bgmVolume);
+  dom.bgmVolumeLabel.textContent = `${state.bgmVolume}%`;
+  dom.cueVolumeText.textContent = t(lang, "settings.cueVolume");
+  dom.cueVolumeRange.value = String(state.cueVolume);
+  dom.cueVolumeLabel.textContent = `${state.cueVolume}%`;
   dom.offsetRange.value = String(state.inputOffsetMs);
   dom.offsetLabel.textContent = `${state.inputOffsetMs}ms`;
   dom.motionButton.textContent =
@@ -3009,6 +3027,18 @@ dom.offsetRange.addEventListener("input", () => {
   save();
 });
 
+dom.bgmVolumeRange.addEventListener("input", () => {
+  state.bgmVolume = savedVolume(Number(dom.bgmVolumeRange.value));
+  syncSettings();
+  save();
+});
+
+dom.cueVolumeRange.addEventListener("input", () => {
+  state.cueVolume = savedVolume(Number(dom.cueVolumeRange.value));
+  syncSettings();
+  save();
+});
+
 dom.motionButton.addEventListener("click", () => {
   state.reducedMotionOverride =
     state.reducedMotionOverride === "auto" ? "on" : state.reducedMotionOverride === "on" ? "off" : "auto";
@@ -3024,6 +3054,8 @@ dom.resetButton.addEventListener("click", () => {
   state.runSaves = loadRunSaves(null);
   state.inputOffsetMs = 0;
   state.audioEnabled = true;
+  state.bgmVolume = 100;
+  state.cueVolume = 100;
   state.reducedMotionOverride = "auto";
   state.difficulty = DEFAULT_DIFFICULTY;
   state.runLoops = loadRunLoops(null);
@@ -3046,6 +3078,10 @@ function handleViewportChange() {
   resizeCanvasForDpr();
   updatePortraitHint();
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) void pauseGame();
+});
 
 window.addEventListener("resize", handleViewportChange);
 window.visualViewport?.addEventListener("resize", handleViewportChange);

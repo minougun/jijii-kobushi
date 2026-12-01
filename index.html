@@ -141,6 +141,16 @@
         <div class="settingsBody">
           <button id="muteButton" type="button">音 ON</button>
           <label>
+            <span id="bgmVolumeText">曲</span>
+            <input id="bgmVolumeRange" type="range" min="0" max="100" step="5" value="100" />
+            <span id="bgmVolumeLabel">100%</span>
+          </label>
+          <label>
+            <span id="cueVolumeText">効果音・合図</span>
+            <input id="cueVolumeRange" type="range" min="0" max="100" step="5" value="100" />
+            <span id="cueVolumeLabel">100%</span>
+          </label>
+          <label>
             入力補正
             <input id="offsetRange" type="range" min="-120" max="120" step="5" value="0" />
             <span id="offsetLabel">0ms</span>
@@ -222,6 +232,6 @@
       <button id="portraitDismiss" type="button" class="secondary">了解</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20260514-refactor1"></script>
+    <script type="module" src="./src/main.js?v=20261201-audiofix1"></script>
   </body>
 </html>

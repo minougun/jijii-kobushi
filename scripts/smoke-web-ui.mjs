@@ -579,6 +579,59 @@ try {
   });
 
   await withPage(browser, { width: 1280, height: 720 }, async (page) => {
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("legacySettingsSeeded")) return;
+      sessionStorage.setItem("legacySettingsSeeded", "1");
+      localStorage.setItem("jiiKobushi:v1", JSON.stringify({
+        version: 1,
+        runLoop: 1,
+        runLoops: { easy: 1, normal: 1, hard: 1 },
+        runSaves: { firstLoop: null, loopPlus: null },
+        clearedStages: [],
+        bestScores: {},
+        settings: {
+          audioEnabled: true,
+          inputOffsetMs: -60,
+          reducedMotionOverride: "auto",
+          difficulty: "normal",
+          uiLang: "ja",
+          portraitHintDismissed: true,
+        },
+      }));
+    });
+    const readSettingsUi = () => page.evaluate(() => ({
+      offset: document.querySelector("#offsetRange")?.value,
+      bgm: document.querySelector("#bgmVolumeRange")?.value,
+      cue: document.querySelector("#cueVolumeRange")?.value,
+      bgmLabel: document.querySelector("#bgmVolumeLabel")?.textContent,
+      bgmText: document.querySelector("#bgmVolumeText")?.textContent,
+      cueText: document.querySelector("#cueVolumeText")?.textContent,
+    }));
+    await openTitle(page);
+    await page.locator("#openSettingsButton").click();
+    const legacy = await readSettingsUi();
+    assert(legacy.offset === "-60", `saved input offset was discarded by the settings upgrade: ${JSON.stringify(legacy)}`);
+    assert(legacy.bgm === "100" && legacy.cue === "100", `volume sliders did not default to 100: ${JSON.stringify(legacy)}`);
+    await page.locator("#bgmVolumeRange").evaluate((input) => {
+      input.value = "40";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("jiiKobushi:v1")).settings);
+    assert(
+      saved.inputOffsetMs === -60 && saved.bgmVolume === 40 && saved.cueVolume === 100,
+      `volume change was not saved next to the existing settings: ${JSON.stringify(saved)}`,
+    );
+    await openTitle(page);
+    await page.locator("#openSettingsButton").click();
+    const reloaded = await readSettingsUi();
+    assert(reloaded.bgm === "40" && reloaded.bgmLabel === "40%", `saved music volume was not restored: ${JSON.stringify(reloaded)}`);
+    assert(reloaded.bgmText === "曲" && reloaded.cueText === "効果音・合図", `volume labels missing: ${JSON.stringify(reloaded)}`);
+    await page.locator("#langEnButton").click();
+    const english = await readSettingsUi();
+    assert(english.bgmText === "Music" && english.cueText === "Effects & cues", `volume labels are not translated: ${JSON.stringify(english)}`);
+  });
+
+  await withPage(browser, { width: 1280, height: 720 }, async (page) => {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");

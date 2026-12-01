@@ -332,6 +332,12 @@ function markFinisherPhrase(chart, windowMs = FINISHER_WINDOW_MS) {
   return chart.map((note) => (note.timeMs >= finishStartMs ? { ...note, finisher: true } : note));
 }
 
+// `bgm.gain` lifts a stage over its loudness-matched track (audio.js BGM_TRACKS). The lifts keep the
+// earlier per-stage gain ramp (0.74 to 0.88) as dB, now that track loudness differences are removed.
+function bgmLiftDb(db) {
+  return 10 ** (db / 20);
+}
+
 const STAGE_TEMPLATES = [
   {
     id: "shotengai",
@@ -361,7 +367,7 @@ const STAGE_TEMPLATES = [
       accent: "#c2482d",
     },
     chartConfig: { count: 165, startMs: 1319, stepBeatRatio: 1, quantizeDivisions: 4, holdDurationMs: 682, burstDurationMs: 682, burstTapTarget: 5, holdEvery: 8, burstEvery: 18, phrase: "tameKobushi" },
-    bgm: { cue: "恋患い", track: "koiwazurai", gain: 0.74, overlay: "kane", lead: 220, tone: "warm", variation: "原曲" },
+    bgm: { cue: "恋患い", track: "koiwazurai", gain: bgmLiftDb(0), overlay: "kane", lead: 220, tone: "warm", variation: "原曲" },
   },
   {
     id: "warehouse",
@@ -392,7 +398,7 @@ const STAGE_TEMPLATES = [
       accent: "#d8a83f",
     },
     chartConfig: { count: 208, startMs: 1187, stepBeatRatio: 1, quantizeDivisions: 4, holdDurationMs: 706, burstDurationMs: 706, burstTapTarget: 6, holdEvery: 7, burstEvery: 20, phrase: "minatoNagashi" },
-    bgm: { cue: "朧", track: "oboro", gain: 0.8, overlay: "kane", lead: 220, tone: "warm", variation: "港" },
+    bgm: { cue: "朧", track: "oboro", gain: bgmLiftDb(0.7), overlay: "kane", lead: 220, tone: "warm", variation: "港" },
   },
   {
     id: "riverside",
@@ -411,7 +417,7 @@ const STAGE_TEMPLATES = [
     clearLine: "爺コブシ・内部破壊は完成した。小次郎は裕太の名を叫び、秘密結社Xの足取りを追って峠道へ走る。",
     enemy: { name: "伊藤道場の師範代", attackPower: 1, kind: "captain", coat: "#3a3148", accent: "#f2bd52" },
     chartConfig: { count: 158, startMs: 1087, stepBeatRatio: 1, quantizeDivisions: 4, holdDurationMs: 706, burstDurationMs: 706, burstTapTarget: 6, holdEvery: 8, burstEvery: 18, phrase: "tameKobushi" },
-    bgm: { cue: "静寂 道場", track: "shizima", gain: 0.78, overlay: "low", lead: 220, tone: "night", variation: "道場" },
+    bgm: { cue: "静寂 道場", track: "shizima", gain: bgmLiftDb(0.5), overlay: "low", lead: 220, tone: "night", variation: "道場" },
   },
   {
     id: "mountain",
@@ -430,7 +436,7 @@ const STAGE_TEMPLATES = [
     clearLine: "秘密結社Xは、改造車庫で奇妙な音響兵器を作っているらしい。小次郎は峠を越える。",
     enemy: { name: "X結社 鉄仮面兵", attackPower: 1, kind: "maskedHeavy", coat: "#24382e", accent: "#9fd57b" },
     chartConfig: { count: 223, startMs: 1097, stepBeatRatio: 1, quantizeDivisions: 4, holdDurationMs: 632, burstDurationMs: 632, burstTapTarget: 6, holdEvery: 6, burstEvery: 20, phrase: "yoruYuri" },
-    bgm: { cue: "花暦 一回戦", track: "hanagoyomi", gain: 0.78, overlay: "low", lead: 196, tone: "night", remix: "toge", variation: "一回戦" },
+    bgm: { cue: "花暦 一回戦", track: "hanagoyomi", gain: bgmLiftDb(0.5), overlay: "low", lead: 196, tone: "night", remix: "toge", variation: "一回戦" },
   },
   {
     id: "garage",
@@ -449,7 +455,7 @@ const STAGE_TEMPLATES = [
     clearLine: "赤門は秘密結社Xの外門。そこを抜ければ、裕太をさらった親玉に近づける。",
     enemy: { name: "X結社 改造音響兵", attackPower: 2, kind: "scientist", coat: "#252528", accent: "#ffcf5a" },
     chartConfig: { count: 252, startMs: 922, stepBeatRatio: 1.5, quantizeDivisions: 6, holdDurationMs: 364, burstDurationMs: 727, burstTapTarget: 7, holdEvery: 6, burstEvery: 20, phrase: "hayashiKakeai" },
-    bgm: { cue: "大正戦 車庫", track: "taishoroman", gain: 0.84, overlay: "heavy", lead: 349.23, tone: "battle", remix: "garage", variation: "車庫リミックス" },
+    bgm: { cue: "大正戦 車庫", track: "taishoroman", gain: bgmLiftDb(1.1), overlay: "heavy", lead: 349.23, tone: "battle", remix: "garage", variation: "車庫リミックス" },
   },
   {
     id: "redgate",
@@ -468,7 +474,7 @@ const STAGE_TEMPLATES = [
     clearLine: "本部の最上階で待つのは、スーパーステロイドX。裕太を取り戻す最後の一曲が始まる。",
     enemy: { name: "X親衛隊長", attackPower: 2, kind: "elite", coat: "#3c1f1f", accent: "#e0c45a" },
     chartConfig: { count: 302, startMs: 894, stepBeatRatio: 1, quantizeDivisions: 4, holdDurationMs: 469, burstDurationMs: 938, burstTapTarget: 7, holdEvery: 6, burstEvery: 20, phrase: "oiwakeFinal" },
-    bgm: { cue: "天の下", track: "amenoshita", gain: 0.86, overlay: "solemn", lead: 246.94, tone: "final", variation: "赤門" },
+    bgm: { cue: "天の下", track: "amenoshita", gain: bgmLiftDb(1.3), overlay: "solemn", lead: 246.94, tone: "final", variation: "赤門" },
   },
   {
     id: "finalhideout",
@@ -498,7 +504,7 @@ const STAGE_TEMPLATES = [
     clearLine: "裕太は小次郎の腕の中で泣き笑いした。爺コブシは戻った。長谷川の無茶な芝居も、ここで幕を下ろした。",
     enemy: { name: "スーパーステロイドX", attackPower: 2, kind: "steroidBoss", coat: "#22415c", accent: "#f6d95f" },
     chartConfig: { count: 260, startMs: 885, stepBeatRatio: 1.5, quantizeDivisions: 6, holdDurationMs: 400, burstDurationMs: 800, burstTapTarget: 7, holdEvery: 5, burstEvery: 17, finale: true, phrase: "oiwakeFinal" },
-    bgm: { cue: "最終決戦", track: "epicbattle", gain: 0.88, overlay: "final", lead: 440, tone: "boss", remix: "boss", variation: "ラスボス戦" },
+    bgm: { cue: "最終決戦", track: "epicbattle", gain: bgmLiftDb(1.5), overlay: "final", lead: 440, tone: "boss", remix: "boss", variation: "ラスボス戦" },
   },
 ];
 

@@ -65,7 +65,7 @@ function runLoops(loop) {
   return { easy: loop, normal: loop, hard: loop };
 }
 
-function savedRunFor(stageIndex, loop = 1) {
+function savedRunFor(stageIndex, loop = 1, audioEnabled = true) {
   return {
     version: 1,
     runLoop: loop,
@@ -86,7 +86,7 @@ function savedRunFor(stageIndex, loop = 1) {
     clearedStages: [],
     bestScores: {},
     settings: {
-      audioEnabled: true,
+      audioEnabled,
       inputOffsetMs: -60,
       reducedMotionOverride: "on",
       difficulty: "normal",
@@ -112,10 +112,10 @@ async function advanceToBattle(page) {
   await page.waitForFunction(() => window.__JII_KOBUSHI_DIAGNOSTICS__?.snapshot().battleClockReady, null, { timeout: 15000 });
 }
 
-async function openBattle(page, baseUrl, stageIndex = 0, loop = 1) {
+async function openBattle(page, baseUrl, stageIndex = 0, loop = 1, { audioEnabled = true } = {}) {
   await page.addInitScript((payload) => {
     localStorage.setItem("jiiKobushi:v1", JSON.stringify(payload));
-  }, savedRunFor(stageIndex, loop));
+  }, savedRunFor(stageIndex, loop, audioEnabled));
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.locator("#primaryButton").waitFor({ state: "visible" });
   if ((await page.evaluate(() => document.documentElement.dataset.phase)) === "opening") {
@@ -124,6 +124,330 @@ async function openBattle(page, baseUrl, stageIndex = 0, loop = 1) {
   }
   await page.locator("#loadFirstButton").click();
   await advanceToBattle(page);
+}
+
+// Records the game's AudioContext, taps everything that reaches the speakers, and counts started oscillators (note cues).
+function installAudioProbe() {
+  const NativeAudioContext = window.AudioContext;
+  const probe = { contexts: [], oscillatorStarts: 0 };
+  window.__audioProbe = probe;
+  window.AudioContext = class extends NativeAudioContext {
+    constructor(...args) {
+      super(...args);
+      probe.contexts.push(this);
+    }
+  };
+  const nativeConnect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function connect(destination, ...rest) {
+    const result = nativeConnect.call(this, destination, ...rest);
+    if (destination instanceof AudioDestinationNode) {
+      const ctx = this.context;
+      if (!ctx.__outputTap) {
+        ctx.__outputTap = ctx.createAnalyser();
+        ctx.__outputTap.fftSize = 2048;
+      }
+      nativeConnect.call(this, ctx.__outputTap);
+    }
+    return result;
+  };
+  const nativeStart = OscillatorNode.prototype.start;
+  OscillatorNode.prototype.start = function start(...args) {
+    probe.oscillatorStarts += 1;
+    return nativeStart.apply(this, args);
+  };
+}
+
+async function battleProbe(page) {
+  return page.evaluate(() => {
+    const diagnostics = window.__JII_KOBUSHI_DIAGNOSTICS__;
+    const snapshot = diagnostics.snapshot();
+    const runtime = diagnostics.runtimeState();
+    return {
+      phase: runtime.phase,
+      hp: runtime.hp,
+      resolvedNoteCount: runtime.resolvedNoteCount,
+      currentMs: snapshot.currentMs,
+      bgmPlaying: snapshot.bgmSync?.playing === true,
+      paused: document.querySelector("#pauseMenu")?.hidden === false,
+      ctxState: window.__audioProbe.contexts[0]?.state ?? "none",
+      oscillatorStarts: window.__audioProbe.oscillatorStarts,
+    };
+  });
+}
+
+async function outputPeak(page, windowMs = 900) {
+  return page.evaluate(async (durationMs) => {
+    const tap = window.__audioProbe.contexts[0]?.__outputTap;
+    if (!tap) return 0;
+    const samples = new Float32Array(tap.fftSize);
+    let peak = 0;
+    const endAt = performance.now() + durationMs;
+    while (performance.now() < endAt) {
+      tap.getFloatTimeDomainData(samples);
+      for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return peak;
+  }, windowMs);
+}
+
+async function waitForBattleMs(page, battleMs) {
+  await page.waitForFunction((target) => window.__JII_KOBUSHI_DIAGNOSTICS__.snapshot().currentMs >= target, battleMs, { timeout: 15000 });
+}
+
+async function setPageHidden(page, hidden) {
+  await page.evaluate((isHidden) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (isHidden ? "hidden" : "visible") });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => isHidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
+async function pauseBattle(page) {
+  await page.keyboard.press("Escape");
+  await page.locator("#pauseMenu").waitFor({ state: "visible" });
+}
+
+async function resumeBattle(page) {
+  await page.locator("#resumeButton").click();
+  await page.waitForFunction(() => document.querySelector("#pauseMenu")?.hidden === true, null, { timeout: 5000 });
+}
+
+async function changeSettingsDuringBattle(page, change) {
+  await pauseBattle(page);
+  await page.locator("#pauseSettingsButton").click();
+  await page.waitForFunction(() => document.documentElement.classList.contains("show-settings-popout"));
+  await change();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.documentElement.classList.contains("show-settings-popout"));
+  await resumeBattle(page);
+}
+
+async function setRange(page, selector, value) {
+  await page.locator(selector).evaluate((input, nextValue) => {
+    input.value = String(nextValue);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+}
+
+const AUDIBLE_PEAK = 0.01;
+const SILENT_PEAK = 0.001;
+// Stage 1 music peaks near 0.3 at full volume; the short wood-block cues stay under 0.03.
+const MUSIC_PEAK = 0.08;
+
+const interruptionScenarios = [
+  {
+    name: "hidden tab pauses the battle instead of missing notes",
+    async run(page, baseUrl) {
+      await openBattle(page, baseUrl, 0);
+      await waitForBattleMs(page, 0);
+      const before = await battleProbe(page);
+      await setPageHidden(page, true);
+      await page.waitForTimeout(3000);
+      const hidden = await battleProbe(page);
+      assert(hidden.paused, "hidden tab did not pause the battle");
+      assert(hidden.ctxState === "suspended", `hidden tab left the AudioContext ${hidden.ctxState}`);
+      assert(
+        hidden.resolvedNoteCount === before.resolvedNoteCount && hidden.hp === before.hp,
+        `notes were judged while the tab was hidden: ${JSON.stringify({ before, hidden })}`,
+      );
+      await setPageHidden(page, false);
+      await page.evaluate(() => {
+        const ctx = window.__audioProbe.contexts[0];
+        const nativeResume = ctx.resume.bind(ctx);
+        ctx.resume = () => new Promise((resolve) => setTimeout(resolve, 400)).then(nativeResume);
+        ctx.restoreResume = () => {
+          ctx.resume = nativeResume;
+        };
+      });
+      await page.locator("#resumeButton").click();
+      await setPageHidden(page, true);
+      await page.waitForTimeout(1200);
+      const hiddenDuringResume = await battleProbe(page);
+      assert(
+        hiddenDuringResume.paused && hiddenDuringResume.ctxState === "suspended",
+        `hiding the tab during a pending resume left the battle running: ${JSON.stringify(hiddenDuringResume)}`,
+      );
+      await setPageHidden(page, false);
+      await page.evaluate(() => window.__audioProbe.contexts[0].restoreResume());
+      await resumeBattle(page);
+      const resumed = await battleProbe(page);
+      assert(resumed.currentMs < before.currentMs + 1000, `battle clock jumped over the hidden time: ${before.currentMs} -> ${resumed.currentMs}`);
+      assert(resumed.resolvedNoteCount === before.resolvedNoteCount, `notes were missed on return: ${JSON.stringify({ before, resumed })}`);
+    },
+  },
+  {
+    name: "pausing during a platform interruption keeps the clock stopped",
+    async run(page, baseUrl) {
+      await openBattle(page, baseUrl, 0);
+      await waitForBattleMs(page, 0);
+      const before = await battleProbe(page);
+      // The platform reports "interrupted" and later lets the context run again on its own.
+      await page.evaluate(() => {
+        Object.defineProperty(window.__audioProbe.contexts[0], "state", { configurable: true, get: () => "interrupted" });
+      });
+      await pauseBattle(page);
+      await page.evaluate(() => {
+        delete window.__audioProbe.contexts[0].state;
+      });
+      await page.waitForTimeout(2000);
+      const paused = await battleProbe(page);
+      assert(paused.ctxState === "suspended", `AudioContext ran under the pause menu after an interruption: ${paused.ctxState}`);
+      await resumeBattle(page);
+      const resumed = await battleProbe(page);
+      assert(resumed.currentMs < before.currentMs + 1000, `battle clock advanced during the pause: ${before.currentMs} -> ${resumed.currentMs}`);
+      assert(resumed.resolvedNoteCount === before.resolvedNoteCount, `notes were missed during the pause: ${JSON.stringify({ before, resumed })}`);
+    },
+  },
+  {
+    name: "resume leaves the pause only once the AudioContext runs",
+    async run(page, baseUrl) {
+      await openBattle(page, baseUrl, 0);
+      await waitForBattleMs(page, 0);
+      const before = await battleProbe(page);
+      await pauseBattle(page);
+      await page.waitForTimeout(5000);
+      await page.evaluate(() => {
+        const ctx = window.__audioProbe.contexts[0];
+        ctx.nativeResume = ctx.resume.bind(ctx);
+        ctx.resume = () => Promise.resolve();
+      });
+      await page.locator("#resumeButton").click();
+      await page.waitForTimeout(300);
+      assert((await battleProbe(page)).paused, "resume left the pause while the AudioContext stayed suspended");
+      await page.evaluate(() => {
+        const ctx = window.__audioProbe.contexts[0];
+        ctx.resume = () => new Promise((resolve) => setTimeout(resolve, 500)).then(ctx.nativeResume);
+      });
+      await page.locator("#resumeButton").click();
+      await page.waitForTimeout(200);
+      assert((await battleProbe(page)).paused, "resume left the pause before the AudioContext was running");
+      await page.waitForFunction(() => document.querySelector("#pauseMenu")?.hidden === true, null, { timeout: 5000 });
+      await page.waitForTimeout(200);
+      const resumed = await battleProbe(page);
+      assert(resumed.phase === "battle", `slow AudioContext resume ended the battle: ${resumed.phase}`);
+      assert(resumed.currentMs < before.currentMs + 1500, `battle clock jumped during a slow resume: ${before.currentMs} -> ${resumed.currentMs}`);
+      assert(resumed.resolvedNoteCount === before.resolvedNoteCount, `notes were missed during a slow resume: ${JSON.stringify({ before, resumed })}`);
+    },
+  },
+  {
+    name: "a stopped AudioContext freezes the battle clock instead of switching to wall time",
+    async run(page, baseUrl) {
+      await openBattle(page, baseUrl, 0);
+      await waitForBattleMs(page, 0);
+      await page.evaluate(() => window.__audioProbe.contexts[0].suspend());
+      const before = await battleProbe(page);
+      await page.waitForTimeout(2500);
+      const frozen = await battleProbe(page);
+      assert(Math.abs(frozen.currentMs - before.currentMs) < 50, `battle clock moved while the AudioContext was stopped: ${before.currentMs} -> ${frozen.currentMs}`);
+      assert(
+        frozen.resolvedNoteCount === before.resolvedNoteCount && frozen.hp === before.hp,
+        `notes were judged while the AudioContext was stopped: ${JSON.stringify({ before, frozen })}`,
+      );
+      await page.evaluate(() => window.__audioProbe.contexts[0].resume());
+      await page.waitForTimeout(300);
+      const running = await battleProbe(page);
+      assert(
+        running.currentMs > frozen.currentMs && running.currentMs < frozen.currentMs + 1000,
+        `battle clock did not continue from the frozen point: ${frozen.currentMs} -> ${running.currentMs}`,
+      );
+    },
+  },
+  {
+    name: "BGM keeps playing after a pause longer than the stage padding",
+    async run(page, baseUrl) {
+      await page.clock.install();
+      await openBattle(page, baseUrl, 0);
+      await waitForBattleMs(page, 0);
+      assert((await battleProbe(page)).bgmPlaying, "BGM did not start");
+      await pauseBattle(page);
+      await page.clock.fastForward(5 * 60 * 1000);
+      await resumeBattle(page);
+      await page.waitForTimeout(300);
+      const resumed = await battleProbe(page);
+      assert(resumed.bgmPlaying, "BGM stopped while the battle was paused");
+    },
+  },
+  {
+    name: "mute silences output and unmute brings back BGM and note cues",
+    async run(page, baseUrl) {
+      await openBattle(page, baseUrl, 0);
+      await waitForBattleMs(page, 0);
+      assert((await outputPeak(page)) > AUDIBLE_PEAK, "battle output is silent before muting");
+      await changeSettingsDuringBattle(page, () => page.locator("#muteButton").click());
+      await page.waitForTimeout(200);
+      const mutedStart = await battleProbe(page);
+      const mutedPeak = await outputPeak(page);
+      const mutedEnd = await battleProbe(page);
+      assert(mutedPeak < SILENT_PEAK, `muted output is still audible: ${mutedPeak}`);
+      assert(mutedEnd.currentMs > mutedStart.currentMs + 500, `battle clock stopped while muted: ${mutedStart.currentMs} -> ${mutedEnd.currentMs}`);
+      await changeSettingsDuringBattle(page, () => page.locator("#muteButton").click());
+      const unmuted = await battleProbe(page);
+      await page.waitForTimeout(1500);
+      const later = await battleProbe(page);
+      assert(later.bgmPlaying, "BGM did not survive mute and unmute");
+      assert(later.oscillatorStarts > unmuted.oscillatorStarts, "note cues stopped being scheduled after mute and unmute");
+      const unmutedPeak = await outputPeak(page);
+      assert(unmutedPeak > MUSIC_PEAK, `music stayed silent after unmute: ${unmutedPeak}`);
+    },
+  },
+  {
+    name: "a battle started muted keeps the audio clock and plays music after unmute",
+    async run(page, baseUrl) {
+      await openBattle(page, baseUrl, 0, 1, { audioEnabled: false });
+      await waitForBattleMs(page, 0);
+      const muted = await battleProbe(page);
+      assert(muted.ctxState === "running", `muted battle did not run the AudioContext clock: ${muted.ctxState}`);
+      assert((await outputPeak(page)) < SILENT_PEAK, "muted battle start is audible");
+      await changeSettingsDuringBattle(page, () => page.locator("#muteButton").click());
+      const unmutedPeak = await outputPeak(page);
+      assert((await battleProbe(page)).bgmPlaying && unmutedPeak > MUSIC_PEAK, `unmuting a battle started muted gave no music: ${unmutedPeak}`);
+    },
+  },
+  {
+    name: "music and cue volume sliders control their own sounds",
+    async run(page, baseUrl) {
+      await openBattle(page, baseUrl, 0);
+      await waitForBattleMs(page, 0);
+      await changeSettingsDuringBattle(page, async () => {
+        await setRange(page, "#bgmVolumeRange", 0);
+        await setRange(page, "#cueVolumeRange", 0);
+      });
+      await page.waitForTimeout(200);
+      const silentPeak = await outputPeak(page, 1500);
+      assert(silentPeak < SILENT_PEAK, `both sliders at 0 still produce sound: ${silentPeak}`);
+      await changeSettingsDuringBattle(page, () => setRange(page, "#cueVolumeRange", 100));
+      const cuePeak = await outputPeak(page, 2000);
+      assert(cuePeak > SILENT_PEAK && cuePeak < MUSIC_PEAK, `cue slider alone should play only the quiet cues: ${cuePeak}`);
+      await changeSettingsDuringBattle(page, async () => {
+        await setRange(page, "#bgmVolumeRange", 100);
+        await setRange(page, "#cueVolumeRange", 0);
+      });
+      const musicPeak = await outputPeak(page);
+      assert(musicPeak > MUSIC_PEAK, `music slider alone should play the music: ${musicPeak}`);
+    },
+  },
+];
+
+async function runInterruptionScenarios(browser, baseUrl) {
+  const failures = [];
+  for (const scenario of interruptionScenarios) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    const pageErrors = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.addInitScript(installAudioProbe);
+    try {
+      await scenario.run(page, baseUrl);
+      assert(pageErrors.length === 0, `page errors:\n${pageErrors.join("\n")}`);
+    } catch (error) {
+      failures.push(`${scenario.name}: ${error.message.split("\n")[0]}`);
+    } finally {
+      await page.close();
+    }
+  }
+  if (failures.length) throw new Error(`battle interruption checks failed:\n${failures.map((failure) => `- ${failure}`).join("\n")}`);
+  return interruptionScenarios.length;
 }
 
 const local = await startStaticServer();
@@ -172,7 +496,8 @@ try {
     summaries.push(`${snapshots[0].stageId}: delta=${snapshots.at(-1).battleToBgmMediaDeltaMs}ms loop=${snapshots[0].runLoop}`);
     await page.close();
   }
-  console.log(`runtime audio clock ok: ${local.url} ${summaries.join(" | ")}`);
+  const interruptionCount = await runInterruptionScenarios(browser, local.url);
+  console.log(`runtime audio clock ok: ${local.url} ${summaries.join(" | ")} | interruptions=${interruptionCount}`);
 } finally {
   await browser.close().catch(() => {});
   await new Promise((resolve) => local.server.close(resolve));

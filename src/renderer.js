@@ -1,4 +1,4 @@
-import { normalizeLoop, nextNoteLabel } from "./stages.js?v=20260514-rhythmalign1";
+import { normalizeLoop, nextNoteLabel } from "./stages.js?v=20261201-audiofix1";
 import {
   localizedDifficulty,
   localizedEnemyName,
@@ -7,7 +7,7 @@ import {
   normalizeLang,
   phaseBadgeLabel,
   t,
-} from "./i18n.js?v=20260509-reviewfix1";
+} from "./i18n.js?v=20261201-audiofix1";
 
 const CANVAS_FONT = "JiiKobushiNotoSansJP, Noto Sans JP, Hiragino Sans, Yu Gothic, sans-serif";
 const HERO_PALETTE = {
