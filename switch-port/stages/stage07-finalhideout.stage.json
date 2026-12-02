@@ -3,8 +3,8 @@
   "gameId": "jii-kobushi",
   "exportId": "switch-stage7-finalhideout",
   "exportToolVersion": 1,
-  "generatedAt": "2026-05-14T10:37:43.162Z",
-  "sourceGitCommit": "9aec7016d8eaff8ae8d949d4db49117fbfac8825",
+  "generatedAt": "2026-12-02T06:48:02.074Z",
+  "sourceGitCommit": "9920bdd954abd96b90437ca6b6c34ae21a5dac5f",
   "sourceFiles": [
     "src/stages.js",
     "src/rhythm.js",
@@ -61,7 +61,7 @@
     "bgm": {
       "cue": "最終決戦",
       "track": "epicbattle",
-      "gain": 0.88,
+      "gain": 1.1885022274370185,
       "overlay": "final",
       "lead": 440,
       "tone": "boss",
@@ -69,7 +69,7 @@
       "variation": "ラスボス戦",
       "assetKey": "audio/epicbattle",
       "assetSrc": "./assets/audio/epicbattle-j.mp3",
-      "trackVolume": 0.78
+      "trackVolume": 0.5370317963702527
     },
     "timing": {
       "countInLeadSeconds": 3,

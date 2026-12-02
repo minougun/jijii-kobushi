@@ -23,7 +23,7 @@ The command must pass before using the values below as the Unity oracle.
 | First note battle time | First note `timeMs=1200` | Battle clock target is `1200ms`. |
 | First note virtual time | `countInMs + note.timeMs` | `3000 + 1200 = 4200ms`. |
 | Virtual timeline formula | Any note | `virtualTimeMs = 3000 + note.timeMs`. |
-| BGM metadata | Stage 1 JSON | path `./assets/audio/koiwazurai.mp3`, gain `0.74`, track volume `0.78`, lead `220`. |
+| BGM metadata | Stage 1 JSON | path `./assets/audio/koiwazurai.mp3`, gain `1`, track volume `0.5495408738576246`, lead `220`. |
 
 ## Judgement Boundary Tests
 

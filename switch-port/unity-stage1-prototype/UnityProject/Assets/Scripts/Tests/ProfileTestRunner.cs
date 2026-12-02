@@ -225,8 +225,8 @@ namespace JijiiKobushi.Stage1Prototype
             AssertEqual(expected.Timing.FirstNoteBattleMs, first.TimeMs, "first note battle ms");
             AssertEqual(expected.Timing.FirstNoteVirtualMs, countInMs + first.TimeMs, "first note virtual ms");
             AssertEqual("./assets/audio/koiwazurai.mp3", stage.Audio.Bgm.AssetSrc, "bgm asset path");
-            AssertEqual(0.74, stage.Audio.Bgm.Gain, "bgm gain");
-            AssertEqual(0.78, stage.Audio.Bgm.TrackVolume, "bgm track volume");
+            AssertEqual(1.0, stage.Audio.Bgm.Gain, "bgm gain");
+            AssertEqual(0.5495408738576246, stage.Audio.Bgm.TrackVolume, "bgm track volume");
             AssertEqual(220, stage.Audio.Bgm.Lead, "bgm lead");
         }
 

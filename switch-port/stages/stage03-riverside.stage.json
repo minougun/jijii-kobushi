@@ -3,8 +3,8 @@
   "gameId": "jii-kobushi",
   "exportId": "switch-stage3-riverside",
   "exportToolVersion": 1,
-  "generatedAt": "2026-05-14T10:37:42.170Z",
-  "sourceGitCommit": "9aec7016d8eaff8ae8d949d4db49117fbfac8825",
+  "generatedAt": "2026-12-02T06:48:01.993Z",
+  "sourceGitCommit": "9920bdd954abd96b90437ca6b6c34ae21a5dac5f",
   "sourceFiles": [
     "src/stages.js",
     "src/rhythm.js",
@@ -51,14 +51,14 @@
     "bgm": {
       "cue": "静寂 道場",
       "track": "shizima",
-      "gain": 0.78,
+      "gain": 1.0592537251772889,
       "overlay": "low",
       "lead": 220,
       "tone": "night",
       "variation": "道場",
       "assetKey": "audio/shizima",
       "assetSrc": "./assets/audio/shizima4.mp3",
-      "trackVolume": 0.78
+      "trackVolume": 0.6095368972401691
     },
     "timing": {
       "countInLeadSeconds": 3,

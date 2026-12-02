@@ -48,8 +48,8 @@ Difficulty chart summaries:
 - BGM:
   - Asset path: `./assets/audio/koiwazurai.mp3`
   - Track key: `koiwazurai`
-  - Gain: `0.74`
-  - Track volume: `0.78`
+  - Gain: `1`
+  - Track volume: `0.5495408738576246` (the track is normalized to -14 LUFS)
   - Lead: `220`
 - Battle finish timeline: `countInMs + lastNoteEndMs + battleDurationPaddingMs`.
 - `battleDurationPaddingMs = 1800`.

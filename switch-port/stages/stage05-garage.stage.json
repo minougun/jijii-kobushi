@@ -3,8 +3,8 @@
   "gameId": "jii-kobushi",
   "exportId": "switch-stage5-garage",
   "exportToolVersion": 1,
-  "generatedAt": "2026-05-14T10:37:42.659Z",
-  "sourceGitCommit": "9aec7016d8eaff8ae8d949d4db49117fbfac8825",
+  "generatedAt": "2026-12-02T06:48:02.033Z",
+  "sourceGitCommit": "9920bdd954abd96b90437ca6b6c34ae21a5dac5f",
   "sourceFiles": [
     "src/stages.js",
     "src/rhythm.js",
@@ -51,7 +51,7 @@
     "bgm": {
       "cue": "大正戦 車庫",
       "track": "taishoroman",
-      "gain": 0.84,
+      "gain": 1.135010815672315,
       "overlay": "heavy",
       "lead": 349.23,
       "tone": "battle",
@@ -59,7 +59,7 @@
       "variation": "車庫リミックス",
       "assetKey": "audio/taishoroman",
       "assetSrc": "./assets/audio/taishoroman-battle.mp3",
-      "trackVolume": 0.8
+      "trackVolume": 0.49545019080479025
     },
     "timing": {
       "countInLeadSeconds": 3,

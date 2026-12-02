@@ -41,7 +41,7 @@ Acceptance:
 - Stage id is `shotengai`.
 - Easy/Normal/Hard chart counts match `106 / 150 / 187`.
 - First note battle time is `1200ms`.
-- BGM metadata loads as path `./assets/audio/koiwazurai.mp3`, gain `0.74`, track volume `0.78`, lead `220`.
+- BGM metadata loads as path `./assets/audio/koiwazurai.mp3`, gain `1`, track volume `0.5495408738576246`, lead `220`.
 - The all-stage pack loads seven stages in order and preserves stage number, subtitle, location, scenario payload, BGM path, chart shape, and note payloads.
 
 Status: implemented in `UnityProject/Assets/Scripts/Data/StageData.cs`, `StageJsonLoader.cs`, and the all-stage smoke gate in `UnityProject/Assets/Scripts/Tests/ProfileTestRunner.cs`.

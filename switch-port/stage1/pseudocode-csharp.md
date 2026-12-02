@@ -23,8 +23,8 @@ public static class Stage1Constants
     public const int EnemyAttackPower = 1;
 
     public const string BgmPath = "./assets/audio/koiwazurai.mp3";
-    public const double BgmGain = 0.74;
-    public const double BgmTrackVolume = 0.78;
+    public const double BgmGain = 1.0;
+    public const double BgmTrackVolume = 0.5495408738576246;
     public const int BgmLeadMs = 220;
 }
 
@@ -68,8 +68,8 @@ public sealed class StageData
 public sealed class AudioData
 {
     public string AssetSrc;       // ./assets/audio/koiwazurai.mp3
-    public double Gain;           // 0.74
-    public double TrackVolume;    // 0.78
+    public double Gain;           // 1
+    public double TrackVolume;    // 0.5495408738576246
     public int LeadMs;            // 220
     public int BattleDurationPaddingMs; // 1800
     public int BgmStopPaddingMs;        // 900
