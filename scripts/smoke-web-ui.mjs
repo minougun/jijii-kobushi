@@ -632,6 +632,56 @@ try {
   });
 
   await withPage(browser, { width: 1280, height: 720 }, async (page) => {
+    // Holding Space must not count as mashing. Stage 1 Easy opens with 7 tap/hold notes, then a mash
+    // at about 8.1 s with a target of 4, so even one extra tap turns its Miss into a Bad.
+    await page.addInitScript(() => {
+      localStorage.setItem("jiiKobushi:v1", JSON.stringify({
+        version: 1,
+        runLoop: 1,
+        runLoops: { easy: 1, normal: 1, hard: 1 },
+        runSaves: { firstLoop: null, loopPlus: null },
+        clearedStages: [],
+        bestScores: {},
+        settings: { audioEnabled: true, inputOffsetMs: 0, difficulty: "easy", uiLang: "ja", portraitHintDismissed: true },
+      }));
+    });
+    const battleState = () => page.evaluate(() => ({
+      ...window.__JII_KOBUSHI_DIAGNOSTICS__.snapshot(),
+      result: window.__JII_KOBUSHI_DIAGNOSTICS__.runtimeState().result,
+    }));
+    await reachBattle(page);
+    await page.keyboard.down("Space");
+    let held = await battleState();
+    assert(held.difficulty === "easy", `held-Space run is not on Easy: ${held.difficulty}`);
+    assert(!held.battleClockReady || held.currentMs < 0, `first Space press landed after the count-in: ${JSON.stringify(held)}`);
+    const deadline = Date.now() + 30000;
+    while (held.phase === "battle" && held.currentMs < 9800) {
+      assert(Date.now() < deadline, `held-Space run stalled: ${JSON.stringify(held)}`);
+      await page.keyboard.down("Space");
+      await page.waitForTimeout(33);
+      held = await battleState();
+    }
+    await page.keyboard.up("Space");
+    assert(held.phase === "battle" && held.nextUnresolvedIndex >= 8, `held-Space run did not pass the first mash: ${JSON.stringify(held)}`);
+    const { perfect, good, bad } = held.result.stats;
+    assert(perfect + good + bad === 0, `holding Space scored notes without presses: ${JSON.stringify(held.result.stats)}`);
+  });
+
+  await withPage(browser, { width: 1280, height: 720 }, async (page) => {
+    // Holding Escape pauses once; key repeat must not toggle the pause back off.
+    await reachBattle(page);
+    await page.keyboard.down("Escape");
+    for (let repeat = 0; repeat < 5; repeat += 1) {
+      await page.waitForTimeout(60);
+      await page.keyboard.down("Escape");
+    }
+    await page.keyboard.up("Escape");
+    await page.waitForTimeout(300);
+    const paused = await page.locator("#pauseMenu").isVisible();
+    assert(paused, "holding Escape did not leave the game paused");
+  });
+
+  await withPage(browser, { width: 1280, height: 720 }, async (page) => {
     await page.goto(baseUrl, { waitUntil: "networkidle" });
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
