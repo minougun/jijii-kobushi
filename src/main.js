@@ -400,7 +400,6 @@ const state = {
   resolvedNoteCount: 0,
   nextNote: null,
   hold: null,
-  spaceHeld: false,
   combo: 0,
   maxCombo: 0,
   comboBonusDamage: 0,
@@ -1150,7 +1149,6 @@ function setPhase(phase) {
   state.battleClockReady = false;
   state.nextNote = null;
   state.mashFeedback = null;
-  state.spaceHeld = false;
   state.judgeText = "";
   state.inputHint = JUDGEMENT_LINE_HINT;
   if (phase !== "finalReveal") state.finalRevealUnmasked = false;
@@ -1247,7 +1245,6 @@ async function pauseGame() {
   state.paused = true;
   state.pausedAt = performance.now();
   state.pausedPhaseStartedAt = state.phaseStartedAt;
-  state.spaceHeld = false;
   await audio.suspend();
   syncPauseUi();
   requestRender();
@@ -2590,7 +2587,6 @@ function updateNotes() {
     return;
   }
   const timeMs = currentMs();
-  if (state.spaceHeld) appendMashTapIfActive(timeMs);
   state.battleTimeMs = timeMs;
   advanceNoteCursor();
   const langHint = normalizeLang(state.uiLang);
@@ -2976,6 +2972,7 @@ dom.shell.addEventListener("pointerdown", onMobileBlankTapDown);
 dom.shell.addEventListener("pointerup", onMobileBlankTapUp);
 dom.shell.addEventListener("pointercancel", onMobileBlankTapUp);
 window.addEventListener("keydown", (event) => {
+  if (event.repeat) return;
   if (event.code === "Escape") {
     if (hasPanelPopout()) {
       event.preventDefault();
@@ -2989,16 +2986,8 @@ window.addEventListener("keydown", (event) => {
     return;
   }
   if (event.code === "Space") {
-    state.spaceHeld = true;
     if (state.phase === "endingVideo") {
-      if (!event.repeat) pressSmartEndingBonus(event);
-      return;
-    }
-    if (event.repeat) {
-      if (state.phase === "battle" && state.battleClockReady) {
-        void resumeAudioForInput();
-        appendMashTapIfActive(currentMs());
-      }
+      pressSmartEndingBonus(event);
       return;
     }
     onInputDown(event);
@@ -3006,7 +2995,6 @@ window.addEventListener("keydown", (event) => {
 });
 window.addEventListener("keyup", (event) => {
   if (event.code === "Space") {
-    state.spaceHeld = false;
     if (state.phase === "endingVideo") {
       releaseSmartEndingBonus(event);
       return;

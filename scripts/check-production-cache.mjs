@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 
 const DEFAULT_BASE_URL = "https://minougun.github.io/jijii-kobushi/";
-const EXPECTED_MAIN_CACHE_VERSION = "20261201-audiofix1";
+const EXPECTED_MAIN_CACHE_VERSION = "20261202-spacehold1";
 const EXPECTED_STYLE_CACHE_VERSION = "20260514-phoneinput1";
 const EXPECTED_AUDIO_CACHE_VERSION = "20261201-audiofix1";
 const EXPECTED_RENDERER_CACHE_VERSION = "20261201-audiofix1";
