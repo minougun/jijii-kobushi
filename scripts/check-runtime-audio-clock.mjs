@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const playwright = await import("playwright");
-const { chromium } = playwright.default ?? playwright;
+const { chromium, errors } = playwright.default ?? playwright;
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const mimeTypes = new Map([
@@ -384,10 +384,23 @@ const interruptionScenarios = [
       assert(mutedEnd.currentMs > mutedStart.currentMs + 500, `battle clock stopped while muted: ${mutedStart.currentMs} -> ${mutedEnd.currentMs}`);
       await changeSettingsDuringBattle(page, () => page.locator("#muteButton").click());
       const unmuted = await battleProbe(page);
-      await page.waitForTimeout(1500);
+      // Stage 1 has a 1.875 s gap between notes and cues are scheduled every 0.55 s, so a fixed wait can fall
+      // entirely inside the gap. Wait for the next scheduled cue instead, and still give BGM 1.5 s to cut out.
+      const [cueScheduled] = await Promise.all([
+        page
+          .waitForFunction((before) => window.__audioProbe.oscillatorStarts > before, unmuted.oscillatorStarts, { timeout: 8000 })
+          .then(
+            () => true,
+            (error) => {
+              if (error instanceof errors.TimeoutError) return false;
+              throw error;
+            },
+          ),
+        page.waitForTimeout(1500),
+      ]);
+      assert(cueScheduled, "note cues stopped being scheduled after mute and unmute");
       const later = await battleProbe(page);
       assert(later.bgmPlaying, "BGM did not survive mute and unmute");
-      assert(later.oscillatorStarts > unmuted.oscillatorStarts, "note cues stopped being scheduled after mute and unmute");
       const unmutedPeak = await outputPeak(page);
       assert(unmutedPeak > MUSIC_PEAK, `music stayed silent after unmute: ${unmutedPeak}`);
     },
@@ -433,6 +446,7 @@ const interruptionScenarios = [
 async function runInterruptionScenarios(browser, baseUrl) {
   const failures = [];
   for (const scenario of interruptionScenarios) {
+    currentStep = `interruption: ${scenario.name}`;
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -441,8 +455,17 @@ async function runInterruptionScenarios(browser, baseUrl) {
       await scenario.run(page, baseUrl);
       assert(pageErrors.length === 0, `page errors:\n${pageErrors.join("\n")}`);
     } catch (error) {
-      failures.push(`${scenario.name}: ${error.message.split("\n")[0]}`);
+      // A timeout alone does not say whether the pause menu stayed up or the AudioContext never ran again.
+      // page.evaluate has no timeout, so a hung page must not stop the failure from being reported.
+      const stateAtFailure = await Promise.race([
+        battleProbe(page).catch((probeError) => `probe failed: ${probeError.message.split("\n")[0]}`),
+        new Promise((resolve) => setTimeout(() => resolve("probe timed out"), 2000)),
+      ]);
+      failures.push(`${scenario.name}: ${error.message.split("\n")[0]} | state: ${JSON.stringify(stateAtFailure)}`);
+      // Print now: if closing the page hangs, the deadline exits before the summary below.
+      console.error(`- ${failures.at(-1)}`);
     } finally {
+      currentStep = `closing the page for: ${scenario.name}`;
       await page.close();
     }
   }
@@ -450,12 +473,22 @@ async function runInterruptionScenarios(browser, baseUrl) {
   return interruptionScenarios.length;
 }
 
+// page.evaluate has no timeout, and one run under load never finished, so a stuck step fails the check
+// with its name instead of hanging `npm run check`.
+const CHECK_DEADLINE_MS = 10 * 60 * 1000;
+let currentStep = "starting";
+setTimeout(() => {
+  console.error(`runtime audio clock check did not finish in ${CHECK_DEADLINE_MS / 1000} s; stuck at: ${currentStep}`);
+  process.exit(1);
+}, CHECK_DEADLINE_MS).unref();
+
 const local = await startStaticServer();
 const browser = await chromium.launch();
 
 try {
   const summaries = [];
   for (const stageIndex of [0, 1, 2, 3, 4, 5, 6]) {
+    currentStep = `stage ${stageIndex} clock`;
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     const pageErrors = [];
     const consoleErrors = [];
@@ -471,11 +504,22 @@ try {
     const snapshots = [];
     for (let i = 0; i < 5; i += 1) {
       // 時計が止まって落ちたとき、画面が隠れて自動の一時停止に入ったのか、音の時計が止まったのかを見分けるために一緒に記録する
-      snapshots.push(await page.evaluate(() => ({
-        ...window.__JII_KOBUSHI_DIAGNOSTICS__.snapshot(),
-        visibility: document.visibilityState,
-        pauseMenuShown: !document.getElementById("pauseMenu")?.hidden,
-      })));
+      snapshots.push(await page.evaluate(() => {
+        // snapshot() reads AudioContext.currentTime several times, and the audio thread can advance it
+        // between two reads in the same task. audioNow is the first read and bgmSync.ctxNow the last,
+        // so when they match, every value in the snapshot comes from one audio instant.
+        let snapshot;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          snapshot = window.__JII_KOBUSHI_DIAGNOSTICS__.snapshot();
+          if (!snapshot.bgmSync || snapshot.audioNow === snapshot.bgmSync.ctxNow) break;
+        }
+        return {
+          ...snapshot,
+          consistentRead: snapshot.audioNow === snapshot.bgmSync?.ctxNow,
+          visibility: document.visibilityState,
+          pauseMenuShown: !document.getElementById("pauseMenu")?.hidden,
+        };
+      }));
       await page.waitForTimeout(180);
     }
 
@@ -483,6 +527,7 @@ try {
       assert(snapshot.phase === "battle", `unexpected phase: ${snapshot.phase}`);
       assert(snapshot.battleClockReady, "battle clock is not ready");
       assert(snapshot.bgmSync?.clockSource === "AudioContext", `unexpected clock source: ${snapshot.bgmSync?.clockSource}`);
+      assert(snapshot.consistentRead, `audio clock moved during every snapshot read: ${snapshot.audioNow} vs ${snapshot.bgmSync.ctxNow}`);
       assert(snapshot.bgmSync?.driftMeasurement === "scheduled-buffer-source-position", `unexpected drift measurement: ${snapshot.bgmSync?.driftMeasurement}`);
       assert(snapshot.bgmSync?.correctionLocked === true, "BGM correction is not locked");
       assert(Math.abs(snapshot.bgmCorrectionMs) <= 1, `unexpected BGM correction: ${snapshot.bgmCorrectionMs}`);
@@ -502,11 +547,14 @@ try {
     assert(consoleErrors.length === 0, `console errors:\n${consoleErrors.join("\n")}`);
     assert(networkErrors.length === 0, `network errors:\n${networkErrors.join("\n")}`);
     summaries.push(`${snapshots[0].stageId}: delta=${snapshots.at(-1).battleToBgmMediaDeltaMs}ms loop=${snapshots[0].runLoop}`);
+    currentStep = `closing the page for stage ${stageIndex}`;
     await page.close();
   }
   const interruptionCount = await runInterruptionScenarios(browser, local.url);
   console.log(`runtime audio clock ok: ${local.url} ${summaries.join(" | ")} | interruptions=${interruptionCount}`);
 } finally {
+  currentStep = "closing the browser";
   await browser.close().catch(() => {});
+  currentStep = "closing the static server";
   await new Promise((resolve) => local.server.close(resolve));
 }
