@@ -137,6 +137,19 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+// page.evaluate and keyboard calls have no timeout of their own, so a stalled page would hang the smoke run.
+async function withinMs(ms, label, run) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} did not finish within ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([run(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const MOBILE_PORTRAIT_PAGE = {
   viewport: { width: 390, height: 844 },
   deviceScaleFactor: 2,
@@ -649,36 +662,57 @@ try {
       ...window.__JII_KOBUSHI_DIAGNOSTICS__.snapshot(),
       result: window.__JII_KOBUSHI_DIAGNOSTICS__.runtimeState().result,
     }));
-    await reachBattle(page);
-    await page.keyboard.down("Space");
-    let held = await battleState();
-    assert(held.difficulty === "easy", `held-Space run is not on Easy: ${held.difficulty}`);
-    assert(!held.battleClockReady || held.currentMs < 0, `first Space press landed after the count-in: ${JSON.stringify(held)}`);
-    const deadline = Date.now() + 30000;
-    while (held.phase === "battle" && held.currentMs < 9800) {
-      assert(Date.now() < deadline, `held-Space run stalled: ${JSON.stringify(held)}`);
+    await withinMs(90000, "held-Space run", async () => {
+      await reachBattle(page);
+      await page.evaluate(() => {
+        window.addEventListener("keydown", (event) => {
+          if (event.code === "Space" && !event.repeat && !window.__firstSpacePress) {
+            window.__firstSpacePress = window.__JII_KOBUSHI_DIAGNOSTICS__.snapshot();
+          }
+        }, true);
+      });
       await page.keyboard.down("Space");
-      await page.waitForTimeout(33);
-      held = await battleState();
-    }
-    await page.keyboard.up("Space");
-    assert(held.phase === "battle" && held.nextUnresolvedIndex >= 8, `held-Space run did not pass the first mash: ${JSON.stringify(held)}`);
-    const { perfect, good, bad } = held.result.stats;
-    assert(perfect + good + bad === 0, `holding Space scored notes without presses: ${JSON.stringify(held.result.stats)}`);
+      const pressed = await page.evaluate(() => window.__firstSpacePress);
+      assert(pressed?.difficulty === "easy", `held-Space run is not on Easy: ${JSON.stringify(pressed)}`);
+      assert(!pressed.battleClockReady || pressed.currentMs < 0, `first Space press landed after the count-in: ${JSON.stringify(pressed)}`);
+      let held = await battleState();
+      while (held.phase === "battle" && held.currentMs < 9800) {
+        await page.keyboard.down("Space");
+        await page.waitForTimeout(33);
+        held = await battleState();
+      }
+      await page.keyboard.up("Space");
+      assert(held.phase === "battle" && held.nextUnresolvedIndex >= 8, `held-Space run did not pass the first mash: ${JSON.stringify(held)}`);
+      const { perfect, good, bad } = held.result.stats;
+      assert(perfect + good + bad === 0, `holding Space scored notes without presses: ${JSON.stringify(held.result.stats)}`);
+    });
   });
 
   await withPage(browser, { width: 1280, height: 720 }, async (page) => {
-    // Holding Escape pauses once; key repeat must not toggle the pause back off.
-    await reachBattle(page);
-    await page.keyboard.down("Escape");
-    for (let repeat = 0; repeat < 5; repeat += 1) {
-      await page.waitForTimeout(60);
+    // Holding Escape pauses once; key repeat must never resume the game, even for a moment.
+    await withinMs(60000, "held-Escape run", async () => {
+      await reachBattle(page);
+      await page.evaluate(() => {
+        const menu = document.querySelector("#pauseMenu");
+        let shown = false;
+        window.__pauseMenuHiddenAgain = 0;
+        new MutationObserver(() => {
+          if (!menu.hidden) shown = true;
+          else if (shown) window.__pauseMenuHiddenAgain += 1;
+        }).observe(menu, { attributes: true, attributeFilter: ["hidden"] });
+      });
       await page.keyboard.down("Escape");
-    }
-    await page.keyboard.up("Escape");
-    await page.waitForTimeout(300);
-    const paused = await page.locator("#pauseMenu").isVisible();
-    assert(paused, "holding Escape did not leave the game paused");
+      await page.locator("#pauseMenu").waitFor({ state: "visible", timeout: 5000 });
+      for (let repeat = 0; repeat < 5; repeat += 1) {
+        await page.keyboard.down("Escape");
+        await page.waitForTimeout(60);
+      }
+      await page.keyboard.up("Escape");
+      await page.waitForTimeout(300);
+      const hiddenAgain = await page.evaluate(() => window.__pauseMenuHiddenAgain);
+      const paused = await page.locator("#pauseMenu").isVisible();
+      assert(paused && hiddenAgain === 0, `holding Escape resumed the game (pause menu hidden ${hiddenAgain} times, visible at end: ${paused})`);
+    });
   });
 
   await withPage(browser, { width: 1280, height: 720 }, async (page) => {
